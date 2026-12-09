@@ -181,6 +181,11 @@ int motion_dynamics_run(const std::string& input,
     long frame_window,
     bool smooth = false);
 
+struct SameFrameFilterOptions {
+    double max_distance = 0.0;
+    long max_anchor_span = 30;
+};
+
 int get_tracks(const std::filesystem::path& input,
     const std::filesystem::path& output_dir,
     long frame_window,
@@ -188,7 +193,8 @@ int get_tracks(const std::filesystem::path& input,
     double noise_dist = 0.0,
     double max_speed = 0.0,
     int local_window = 2,
-    double local_dist = 0.0);
+    double local_dist = 0.0,
+    SameFrameFilterOptions same_frame_filter = {});
 
 void calculate_phenotype(const std::filesystem::path& track_summary_csv, 
     const std::filesystem::path& out_csv);

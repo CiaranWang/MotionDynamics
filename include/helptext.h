@@ -23,6 +23,12 @@ Options:
                                local trend filtering. (default: 2)
   --local_dist [D]             Remove points farther than D pixels from the local interpolated
                                trend. 0 disables this. (default: 0)
+  --same_frame_dist [D]        For each ID and frame, collapse identical poses or keep the
+                               sole candidate within D input coordinate units of the position
+                               interpolated between nearby unambiguous frames. Omit unresolved
+                               conflicting frames. 0 disables this filter. (default: 0)
+  --same_frame_window [N]      Maximum total frame span between the two reference frames.
+                               Also limited by --window. (default: 30)
 
   --cal_pheno         This tells the program to calculate phenotype
   -i /PATH/TO/INPUT_FILE.csv This is the track_summary file you get from --track mode. 

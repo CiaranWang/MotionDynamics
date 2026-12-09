@@ -184,6 +184,114 @@ build_tracks_per_id(const std::vector<Detection>& detections,
     return tracks;
 }
 
+struct SameFrameFilterStats {
+    std::size_t kept_frames = 0;
+    std::size_t unresolved_frames = 0;
+    std::size_t removed_detections = 0;
+};
+
+static bool has_finite_pose(const Detection& detection)
+{
+    return std::isfinite(detection.cen_x) && std::isfinite(detection.cen_y) &&
+        std::isfinite(detection.angle);
+}
+
+static bool same_pose(const Detection& a, const Detection& b)
+{
+    return a.cen_x == b.cen_x && a.cen_y == b.cen_y && a.angle == b.angle;
+}
+
+static std::size_t frame_group_end(const std::vector<Detection>& detections, std::size_t first)
+{
+    std::size_t end = first + 1;
+    while (end < detections.size() &&
+        detections[end].custom_frame == detections[first].custom_frame) {
+        ++end;
+    }
+    return end;
+}
+
+static bool is_unambiguous_frame(const std::vector<Detection>& detections,
+    std::size_t first, std::size_t end)
+{
+    if (!has_finite_pose(detections[first])) return false;
+    for (std::size_t i = first + 1; i < end; ++i) {
+        if (!same_pose(detections[first], detections[i])) return false;
+    }
+    return true;
+}
+
+static std::size_t select_same_frame_candidate(const std::vector<Detection>& detections,
+    std::size_t first, std::size_t end, const Detection& before, const Detection& after,
+    const SameFrameFilterOptions& options)
+{
+    const long double span = static_cast<long double>(after.custom_frame) - before.custom_frame;
+    if (span > options.max_anchor_span) return end;
+
+    const double weight = static_cast<double>(
+        (static_cast<long double>(detections[first].custom_frame) - before.custom_frame) / span);
+    const double expected_x = (1.0 - weight) * before.cen_x + weight * after.cen_x;
+    const double expected_y = (1.0 - weight) * before.cen_y + weight * after.cen_y;
+    std::size_t chosen = end;
+    for (std::size_t i = first; i < end; ++i) {
+        const auto& candidate = detections[i];
+        if (!has_finite_pose(candidate) ||
+            !(std::hypot(candidate.cen_x - expected_x, candidate.cen_y - expected_y) <=
+                options.max_distance)) {
+            continue;
+        }
+        if (chosen != end && !same_pose(detections[chosen], candidate)) return end;
+        chosen = i;
+    }
+    return chosen;
+}
+
+static SameFrameFilterStats filter_same_frame_candidates(std::vector<Detection>& detections,
+    const SameFrameFilterOptions& options)
+{
+    SameFrameFilterStats stats;
+    const std::size_t size = detections.size();
+    std::size_t written = 0;
+    std::size_t previous_anchor = size;
+    std::size_t next_anchor = 0;
+
+    for (std::size_t first = 0; first < size;) {
+        const std::size_t end = frame_group_end(detections, first);
+        std::size_t chosen = first;
+        if (is_unambiguous_frame(detections, first, end)) {
+            previous_anchor = written;
+        }
+        else if (end - first > 1) {
+            chosen = end;
+            if (previous_anchor != size) {
+                // Look ahead through the original groups. Resolved candidates never become anchors.
+                if (next_anchor < end) next_anchor = end;
+                while (next_anchor < size) {
+                    const std::size_t next_end = frame_group_end(detections, next_anchor);
+                    if (is_unambiguous_frame(detections, next_anchor, next_end)) break;
+                    next_anchor = next_end;
+                }
+                if (next_anchor < size) {
+                    chosen = select_same_frame_candidate(detections, first, end,
+                        detections[previous_anchor], detections[next_anchor], options);
+                }
+            }
+        }
+
+        if (end - first > 1) {
+            if (chosen == end) ++stats.unresolved_frames;
+            else ++stats.kept_frames;
+        }
+        if (chosen != end) {
+            detections[written++] = detections[chosen];
+        }
+        first = end;
+    }
+    stats.removed_detections = size - written;
+    detections.resize(written);
+    return stats;
+}
+
 static std::vector<Detection> filter_single_point_noise(
     const std::vector<Detection>& detections,
     long frame_window,
@@ -520,9 +628,11 @@ int get_tracks(const fs::path& input,
     double noise_dist,
     double max_speed,
     int local_window,
-    double local_dist)
+    double local_dist,
+    SameFrameFilterOptions same_frame_filter)
 {
     int number_tracks = 0;
+    same_frame_filter.max_anchor_span = std::min(frame_window, same_frame_filter.max_anchor_span);
 
     const std::string input_stem = input.stem().string();
 
@@ -625,6 +735,13 @@ int get_tracks(const fs::path& input,
             [](const Detection& a, const Detection& b) {
                 return a.custom_frame < b.custom_frame;
             });
+
+        if (same_frame_filter.max_distance > 0.0) {
+            const auto stats = filter_same_frame_candidates(detections, same_frame_filter);
+            std::cout << "  -> same-frame filter: kept " << stats.kept_frames
+                << " frames with multiple detections, omitted " << stats.unresolved_frames
+                << " unresolved frames, removed " << stats.removed_detections << " detections\n";
+        }
 
         if (noise_dist > 0.0) {
             int removed_noise = 0;

@@ -2,6 +2,7 @@
 #include <filesystem>  // C++17
 #include <string>
 #include <cstdlib>
+#include <cmath>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -153,6 +154,7 @@ int main(int argc, char* argv[])
     double max_speed = 0.0;
     int local_window = 2;
     double local_dist = 0.0;
+    SameFrameFilterOptions same_frame_filter;
     bool track_mode = false;
     bool cal_pheno_mode = false;
 
@@ -253,6 +255,37 @@ int main(int argc, char* argv[])
                 return 1;
             }
         }
+        else if (arg == "--same_frame_dist" && i + 1 < argc) {
+            const std::string value = argv[++i];
+            std::size_t parsed = 0;
+            try {
+                same_frame_filter.max_distance = std::stod(value, &parsed);
+            }
+            catch (const std::exception&) {
+                parsed = 0;
+            }
+            if (parsed != value.size() || parsed == 0 ||
+                !std::isfinite(same_frame_filter.max_distance) ||
+                same_frame_filter.max_distance < 0.0) {
+                std::cerr << "Error: --same_frame_dist must be a finite number >= 0.\n";
+                return 1;
+            }
+        }
+        else if (arg == "--same_frame_window" && i + 1 < argc) {
+            const std::string value = argv[++i];
+            std::size_t parsed = 0;
+            try {
+                same_frame_filter.max_anchor_span = std::stol(value, &parsed);
+            }
+            catch (const std::exception&) {
+                parsed = 0;
+            }
+            if (parsed != value.size() || parsed == 0 ||
+                same_frame_filter.max_anchor_span < 2) {
+                std::cerr << "Error: --same_frame_window must be an integer >= 2.\n";
+                return 1;
+            }
+        }
         else {
             std::cerr << "Error: unknown or incomplete argument: " << arg << "\n";
             std::cerr << "Use --help for usage.\n";
@@ -296,7 +329,7 @@ int main(int argc, char* argv[])
         }
 
         int n_tracks = get_tracks(input_file, output_dir, frame_window, min_len,
-            noise_dist, max_speed, local_window, local_dist);
+            noise_dist, max_speed, local_window, local_dist, same_frame_filter);
     }
 
     else if (cal_pheno_mode)
